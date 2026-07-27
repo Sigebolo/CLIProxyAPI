@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -120,12 +121,42 @@ func (h *OpenAIAPIHandler) ChatCompletions(c *gin.Context) {
 		stream = gjson.GetBytes(rawJSON, "stream").Bool()
 	}
 
+	// DeepSeek models require thinking.type=enabled to enter reasoning mode.
+	// jcode and other OpenAI-compatible clients only send reasoning_effort.
+	// Auto-inject thinking if the model is DeepSeek and reasoning_effort is set.
+	rawJSON = injectDeepSeekThinking(rawJSON)
+
 	if stream {
 		h.handleStreamingResponse(c, rawJSON)
 	} else {
 		h.handleNonStreamingResponse(c, rawJSON)
 	}
 
+}
+
+// injectDeepSeekThinking ensures DeepSeek models receive the thinking.type=enabled
+// parameter when reasoning_effort is set. DeepSeek's API requires both thinking and
+// reasoning_effort to enable reasoning mode; OpenAI-compatible clients (jcode, etc.)
+// typically only send reasoning_effort. This auto-injection bridges the gap.
+func injectDeepSeekThinking(rawJSON []byte) []byte {
+	modelName := gjson.GetBytes(rawJSON, "model").String()
+	// Only apply to DeepSeek models.
+	if !strings.Contains(strings.ToLower(modelName), "deepseek") {
+		return rawJSON
+	}
+	// Only inject if reasoning_effort is set and thinking is not already present.
+	if !gjson.GetBytes(rawJSON, "reasoning_effort").Exists() {
+		return rawJSON
+	}
+	if gjson.GetBytes(rawJSON, "thinking").Exists() {
+		return rawJSON
+	}
+	// Inject thinking.type=enabled.
+	out, err := sjson.SetBytes(rawJSON, "thinking.type", "enabled")
+	if err != nil {
+		return rawJSON
+	}
+	return out
 }
 
 // shouldTreatAsResponsesFormat detects OpenAI Responses-style payloads that are
