@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/watcher/diff"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
@@ -200,6 +201,8 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 			providerName = "openai-compatibility"
 		}
 		base := strings.TrimSpace(compat.BaseURL)
+		topKey := strings.TrimSpace(compat.APIKey)
+		topProxy := strings.TrimSpace(compat.ProxyURL)
 
 		// Handle new APIKeyEntries format (preferred)
 		createdEntries := 0
@@ -207,6 +210,9 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 			entry := &compat.APIKeyEntries[j]
 			key := strings.TrimSpace(entry.APIKey)
 			proxyURL := strings.TrimSpace(entry.ProxyURL)
+			if proxyURL == "" {
+				proxyURL = topProxy
+			}
 			idKind := fmt.Sprintf("openai-compatibility:%s", providerName)
 			id, token := idGen.Next(idKind, key, base, proxyURL)
 			attrs := map[string]string{
@@ -239,10 +245,13 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 			out = append(out, a)
 			createdEntries++
 		}
-		// Fallback: create entry without API key if no APIKeyEntries
-		if createdEntries == 0 {
+		// Fallback: create entry with top-level API key if no APIKeyEntries, 
+		// or if top-level API key is provided and was not in entries.
+		if createdEntries == 0 || (topKey != "" && !hasAPIKey(compat.APIKeyEntries, topKey)) {
+			key := topKey
+			proxyURL := topProxy
 			idKind := fmt.Sprintf("openai-compatibility:%s", providerName)
-			id, token := idGen.Next(idKind, base)
+			id, token := idGen.Next(idKind, key, base, proxyURL)
 			attrs := map[string]string{
 				"source":       fmt.Sprintf("config:%s[%s]", providerName, token),
 				"base_url":     base,
@@ -251,6 +260,9 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 			}
 			if compat.Priority != 0 {
 				attrs["priority"] = strconv.Itoa(compat.Priority)
+			}
+			if key != "" {
+				attrs["api_key"] = key
 			}
 			if hash := diff.ComputeOpenAICompatModelsHash(compat.Models); hash != "" {
 				attrs["models_hash"] = hash
@@ -262,6 +274,7 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 				Label:      compat.Name,
 				Prefix:     prefix,
 				Status:     coreauth.StatusActive,
+				ProxyURL:   proxyURL,
 				Attributes: attrs,
 				CreatedAt:  now,
 				UpdatedAt:  now,
@@ -270,6 +283,15 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 		}
 	}
 	return out
+}
+
+func hasAPIKey(entries []config.OpenAICompatibilityAPIKey, key string) bool {
+	for i := range entries {
+		if strings.TrimSpace(entries[i].APIKey) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // synthesizeVertexCompat creates Auth entries for Vertex-compatible providers.

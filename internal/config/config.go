@@ -463,7 +463,15 @@ type OpenAICompatibility struct {
 	// BaseURL is the base URL for the external OpenAI-compatible API endpoint.
 	BaseURL string `yaml:"base-url" json:"base-url"`
 
+	// APIKey is the authentication key for accessing the external API services.
+	// This is the preferred way to provide a single API key for the provider.
+	APIKey string `yaml:"api-key,omitempty" json:"api-key,omitempty"`
+
+	// ProxyURL overrides the global proxy setting for this provider if provided.
+	ProxyURL string `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
+
 	// APIKeyEntries defines API keys with optional per-key proxy configuration.
+	// Use this for multiple keys with rotation or per-key proxying.
 	APIKeyEntries []OpenAICompatibilityAPIKey `yaml:"api-key-entries,omitempty" json:"api-key-entries,omitempty"`
 
 	// Models defines the model configurations including aliases for routing.
@@ -758,7 +766,10 @@ func (cfg *Config) SanitizeOpenAICompatibility() {
 		e.Name = strings.TrimSpace(e.Name)
 		e.Prefix = normalizeModelPrefix(e.Prefix)
 		e.BaseURL = strings.TrimSpace(e.BaseURL)
+		e.APIKey = strings.TrimSpace(e.APIKey)
+		e.ProxyURL = strings.TrimSpace(e.ProxyURL)
 		e.Headers = NormalizeHeaders(e.Headers)
+
 		if e.BaseURL == "" {
 			// Skip providers with no base-url; treated as removed
 			continue

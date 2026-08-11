@@ -95,10 +95,18 @@ func applyCompatibleOpenAI(body []byte, config thinking.ThinkingConfig) ([]byte,
 			return body, nil
 		}
 		effort = string(config.Level)
+		// Clamp xhigh to high for NVIDIA API compatibility
+		if effort == "xhigh" {
+			effort = "high"
+		}
 	case thinking.ModeNone:
 		effort = string(thinking.LevelNone)
 		if config.Level != "" {
 			effort = string(config.Level)
+			// Clamp xhigh to high for NVIDIA API compatibility
+			if effort == "xhigh" {
+				effort = "high"
+			}
 		}
 	case thinking.ModeAuto:
 		// Auto mode for user-defined models: pass through as "auto"
@@ -110,6 +118,10 @@ func applyCompatibleOpenAI(body []byte, config thinking.ThinkingConfig) ([]byte,
 			return body, nil
 		}
 		effort = level
+		// Clamp xhigh to high for NVIDIA API compatibility
+		if effort == "xhigh" {
+			effort = "high"
+		}
 	default:
 		return body, nil
 	}

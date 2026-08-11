@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	. "github.com/router-for-me/CLIProxyAPI/v6/internal/constant"
@@ -22,6 +23,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // ClaudeCodeAPIHandler contains the handlers for Claude API endpoints.
@@ -76,6 +78,10 @@ func (h *ClaudeCodeAPIHandler) ClaudeMessages(c *gin.Context) {
 		return
 	}
 
+	// Auto-inject thinking mode for Claude models that support extended thinking.
+	// Claude Opus defaults to max thinking budget (32000 tokens) when reasoning_effort is set.
+	rawJSON = injectClaudeThinking(rawJSON)
+
 	// Check if the client requested a streaming response.
 	streamResult := gjson.GetBytes(rawJSON, "stream")
 	if !streamResult.Exists() || streamResult.Type == gjson.False {
@@ -83,6 +89,40 @@ func (h *ClaudeCodeAPIHandler) ClaudeMessages(c *gin.Context) {
 	} else {
 		h.handleStreamingResponse(c, rawJSON)
 	}
+}
+
+// injectClaudeThinking ensures Claude Opus models receive thinking.type=enabled
+// with max budget_tokens when reasoning_effort is set. Claude's extended thinking
+// requires explicit thinking parameter; clients typically only send reasoning_effort.
+// Default budget: 32000 tokens (Claude Opus maximum).
+func injectClaudeThinking(rawJSON []byte) []byte {
+	modelName := strings.ToLower(gjson.GetBytes(rawJSON, "model").String())
+	if !strings.Contains(modelName, "claude") {
+		return rawJSON
+	}
+	if gjson.GetBytes(rawJSON, "thinking").Exists() {
+		return rawJSON
+	}
+	if !gjson.GetBytes(rawJSON, "reasoning_effort").Exists() {
+		return rawJSON
+	}
+	budget := int64(32000)
+	if strings.Contains(modelName, "opus") {
+		budget = 32000
+	} else if strings.Contains(modelName, "sonnet") {
+		budget = 16000
+	} else if strings.Contains(modelName, "haiku") {
+		budget = 8000
+	}
+	rawJSON, err := sjson.SetBytes(rawJSON, "thinking.type", "enabled")
+	if err != nil {
+		return rawJSON
+	}
+	rawJSON, err = sjson.SetBytes(rawJSON, "thinking.budget_tokens", budget)
+	if err != nil {
+		return rawJSON
+	}
+	return rawJSON
 }
 
 // ClaudeMessages handles Claude-compatible streaming chat completions.
