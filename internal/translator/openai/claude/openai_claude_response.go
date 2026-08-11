@@ -45,6 +45,8 @@ type ConvertOpenAIResponseToAnthropicParams struct {
 	MessageStopSent bool
 	// Tool call content block index mapping
 	ToolCallBlockIndexes map[int]int
+	// Track which tool_use content_block_start events have been emitted (per block index)
+	ToolCallStartSent map[int]bool
 	// Index assigned to text content block
 	TextContentBlockIndex int
 	// Index assigned to thinking content block
@@ -86,6 +88,7 @@ func ConvertOpenAIResponseToClaude(_ context.Context, _ string, originalRequestR
 			ContentBlocksStopped:        false,
 			MessageDeltaSent:            false,
 			ToolCallBlockIndexes:        make(map[int]int),
+			ToolCallStartSent:          make(map[int]bool),
 			TextContentBlockIndex:       -1,
 			ThinkingContentBlockIndex:   -1,
 			NextContentBlockIndex:       0,
@@ -208,25 +211,28 @@ func convertOpenAIStreamingChunkToAnthropic(rawJSON []byte, param *ConvertOpenAI
 				accumulator := param.ToolCallsAccumulator[index]
 
 				// Handle tool call ID
-				if id := toolCall.Get("id"); id.Exists() {
+				if id := toolCall.Get("id"); id.Exists() && id.String() != "" {
 					accumulator.ID = id.String()
 				}
 
 				// Handle function name
 				if function := toolCall.Get("function"); function.Exists() {
-					if name := function.Get("name"); name.Exists() {
+					if name := function.Get("name"); name.Exists() && name.String() != "" {
 						accumulator.Name = name.String()
 
 						stopThinkingContentBlock(param, &results)
 
 						stopTextContentBlock(param, &results)
 
-						// Send content_block_start for tool_use
-						contentBlockStartJSON := `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"","name":"","input":{}}}`
-						contentBlockStartJSON, _ = sjson.Set(contentBlockStartJSON, "index", blockIndex)
-						contentBlockStartJSON, _ = sjson.Set(contentBlockStartJSON, "content_block.id", accumulator.ID)
-						contentBlockStartJSON, _ = sjson.Set(contentBlockStartJSON, "content_block.name", accumulator.Name)
-						results = append(results, "event: content_block_start\ndata: "+contentBlockStartJSON+"\n\n")
+						// Send content_block_start for tool_use (once per block index)
+						if !param.ToolCallStartSent[blockIndex] {
+							contentBlockStartJSON := `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"","name":"","input":{}}}`
+							contentBlockStartJSON, _ = sjson.Set(contentBlockStartJSON, "index", blockIndex)
+							contentBlockStartJSON, _ = sjson.Set(contentBlockStartJSON, "content_block.id", accumulator.ID)
+							contentBlockStartJSON, _ = sjson.Set(contentBlockStartJSON, "content_block.name", accumulator.Name)
+							results = append(results, "event: content_block_start\ndata: "+contentBlockStartJSON+"\n\n")
+							param.ToolCallStartSent[blockIndex] = true
+						}
 					}
 
 					// Handle function arguments
